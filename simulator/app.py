@@ -5,6 +5,7 @@
   「パズルを作る」… generate.py（白いパズル。形のばらつきは 0.5、1 ピースは 240 画素）
   「解く」        … solver/white.py。返ってきた手順（置く・外す）を、画面で順に動かす
                     解き方は 1 つに決めてある（四隅 → 外周 → 内側の順に、形が合うピースだけを置き、行き詰まったら戻る）
+                    解き終わったら、記録を Claude（Amazon Bedrock）に渡して、実況を書いてもらう（AWS の認証情報が必要）
 """
 import json
 import os
@@ -23,17 +24,20 @@ ROOT = os.path.dirname(HERE)
 OUT = os.path.join(ROOT, "out", "web")
 URL = "http://127.0.0.1:8000"
 
+# 実況を任せるモデル（Amazon Bedrock）。画面には "Opus 4.8" のような名前で出す
+MODEL = os.environ.setdefault("JIGSAW_LLM_MODEL", "anthropic.claude-opus-4-8")
+MODEL_NAME = MODEL.split("claude-")[-1].replace("-", " ", 1).replace("-", ".").capitalize()
+
 HTML = """<!doctype html><meta charset="utf-8"><title>White Jigsaw Solver</title>
 <style>
  body{font-family:system-ui;margin:20px;background:#1e2227;color:#e6e6e6}
  label{margin-right:14px} input,select,button{font-size:15px;padding:4px 8px}
- .msg{color:#f0c674} #info{font-size:20px;margin:10px 0;min-height:28px}
+ #info{font-size:20px;margin:10px 0;min-height:28px}
  canvas{width:100%;background:#16191d;border-radius:6px;display:block}
  #stage{position:relative}
- /* ログの欄: 完成図の右、盤面の下。スクロールして前の行を見返せる */
+ /* ログの欄: 盤面の下。スクロールして前の行を見返せる */
  #con{position:absolute;left:1%;top:71.1%;width:98%;height:27.8%;overflow-y:auto;box-sizing:border-box;padding:6px 12px;
       background:#0e1013;font:13px/1.55 ui-monospace,Menlo,monospace;white-space:pre-wrap;word-break:break-all}
- .note{margin:6px 0;line-height:1.6;color:#cfd6dd}
 </style>
 <h2>White Jigsaw Solver</h2>
 <p>
@@ -58,11 +62,10 @@ $("make").onclick = make;
 $("solve").onclick = solve;
 $("replay").onclick = () => play();
 
-// 進み具合とエラーは、右下のログの欄に出す
+// 進み具合とエラーは、下のログの欄に出す
 const GRAY = "#aeb6bf", GREEN = "#8fd694", RED = "#f08a8a", YELLOW = "#f0c674", CYAN = "#7fd4e8";
 let pre = [], lastT = 0;
-const wrap = (k, text, color) => [{k, text, color}];
-function say(text, color) { pre.push(...wrap(-2, text, color || GRAY)); draw(lastT); }
+function say(text, color) { pre.push({text, color: color || GRAY}); draw(lastT); }
 async function post(url, body, busy) {
   say(busy);
   let res;
@@ -73,7 +76,7 @@ async function post(url, body, busy) {
 }
 const load = src => new Promise(ok => { const im = new Image(); im.onload = () => ok(im); im.src = src + "?" + Date.now(); });
 
-// 画面の割り付け: 左にバラした画像、左下に完成図、右に組む場所
+// 画面の割り付け: 左にバラした画像、右に組む場所
 const L = {x: 20, y: 20, w: 900}, B = {x: 960, y: 20, w: 940, h: 600};
 async function make() {
   cancelAnimationFrame(raf); sol = null; pre = []; log = []; $("solve").disabled = $("replay").disabled = true; $("info").textContent = "";
@@ -87,7 +90,7 @@ async function make() {
 async function solve() {
   $("solve").disabled = true;
   cancelAnimationFrame(raf); sol = null; pre = pre.slice(0, 2); log = [];
-  const r = await post("/solve?tries=" + $("tries").value, null, "ピースを調べて、解いています...");
+  const r = await post("/solve?tries=" + $("tries").value, null, "ピースを調べて、解いています...（終わったら、__MODEL__ の実況を待ちます）");
   $("solve").disabled = false;
   if (!r) return;
   sol = r;
@@ -142,11 +145,10 @@ function draw(t) {
   const rate = 2 * Math.pow(10, $("speed").value / 100 * 4), fly = Math.min(0.4, 4 / rate);
   const started = Math.min(Math.floor(t * rate) + 1, sol.steps.length);
   const board = new Map(), flying = [], away = new Set();
-  let tried = 0, turned = 0, back = 0;
+  let tried = 0, back = 0;
   for (let k = 0; k < started; k++) {
     const st = sol.steps[k], u = Math.min((t - k / rate) / fly, 1);
     if (st.op == "place") { tried++; away.add(st.p); if (u < 1) flying.push([st, u, false]); else board.set(st.p, st); }
-    else if (st.op == "rotate") { turned++; board.set(st.p, st); }
     else { back++; board.delete(st.p); if (u < 1) flying.push([st, 1 - u, true]); else away.delete(st.p); }
   }
   for (const [st] of flying) board.delete(st.p);
@@ -172,7 +174,7 @@ function draw(t) {
 // ログの行を、手順の順に作っておく。k は「何番目の手順が始まったら出すか」。手順が多いときは、外した所と節目だけを出す
 let good = new Set();
 function buildLog() {
-  const add = (k, text, color) => log.push(...wrap(k, text, color));
+  const add = (k, text, color) => log.push({k, text, color});
   const cell = st => `マス (${st.row + 1},${st.col + 1})`, id = st => "#" + String(st.p).padStart(3, "0");
   const m = sol.meta, brief = sol.steps.length > 3000;
   good = new Set(sol.correct);
@@ -190,6 +192,10 @@ function buildLog() {
   add(end, `完了: ${m.correct} / ${m.pieces} ピース正解（置けたのは ${m.placed} 枚）。解くのにかかった時間 ${m.seconds.toFixed(2)} 秒`, m.correct == m.pieces ? GREEN : RED);
   add(end, `形の点数の合計: この並べ方 ${m.total}、正解の並べ方 ${m.true_total}（小さいほど、形が合っている）`, CYAN);
   add(end, `正しい相手が、形の点数で 1 位になる辺: ${(m.top1 * 100).toFixed(1)}%`, CYAN);
+  if (sol.llm) {
+    add(end, `[__MODEL__] 実況: ${sol.llm.commentary}`, CYAN);
+    add(end, `[__MODEL__] 返事を待った時間 ${sol.llm.seconds} 秒（解く時間には含めていない）`, CYAN);
+  }
   if (m.correct < m.pieces) add(end, "赤いピースは、正解と違う場所または向き（180 度回した並べ方も正解として数える）", RED);
 }
 </script>"""
@@ -205,7 +211,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = urlparse(self.path).path
         if path == "/":
-            return self.reply(200, "text/html; charset=utf-8", HTML.encode())
+            return self.reply(200, "text/html; charset=utf-8", HTML.replace("__MODEL__", MODEL_NAME).encode())
         f = os.path.join(OUT, os.path.basename(path))  # out/web/ の中のファイルだけ返す
         if not os.path.isfile(f):
             return self.reply(404, "text/plain", b"not found")
@@ -232,14 +238,14 @@ class Handler(BaseHTTPRequestHandler):
         rows, cols = SIZES[int(q.get("n", 112))]
         self.run([sys.executable, os.path.join(HERE, "generate.py"), "--seed", str(int(q.get("seed", 1))),
                   "--rows", str(rows), "--cols", str(cols), "--out", OUT])
-        for f in ("scene.png.pieces.pkl", "scene.png.pieces.fine.pkl", "answer.json"):  # 前のパズルの結果を消す
+        for f in ("scene.png.pieces.fine.pkl", "answer.json"):  # 前のパズルの結果を消す
             if os.path.exists(os.path.join(OUT, f)):
                 os.remove(os.path.join(OUT, f))
         return dict(rows=rows, cols=cols)
 
     def post_solve(self, q, body):
         out = self.run([sys.executable, os.path.join(ROOT, "solver", "white.py"), os.path.join(OUT, "scene.png"), os.path.join(OUT, "answer.json"),
-                        "--truth", os.path.join(OUT, "truth.json"), "--max-tries", str(int(q.get("tries", 20000)))])
+                        "--truth", os.path.join(OUT, "truth.json"), "--max-tries", str(int(q.get("tries", 20000))), "--llm"])  # 実況は、いつも LLM に任せる
         ans = json.load(open(os.path.join(OUT, "answer.json")))
         b, g, r = np.median(cv2.imread(os.path.join(OUT, "scene.png"))[::8, ::8].reshape(-1, 3), 0)  # 机の色
         return dict(ans, meta=json.loads(out.strip().splitlines()[-1]), desk=f"rgb({int(r)},{int(g)},{int(b)})")

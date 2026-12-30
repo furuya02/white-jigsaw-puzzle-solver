@@ -1,13 +1,13 @@
-"""ジグソーパズルを作る。好きな画像をピースに切り、机に並べた画像にする。
+"""白いジグソーパズルを作る。白い板をピースに切り、机に並べた画像にする。
 
-  python simulator/generate.py --image photo.png --rows 8 --cols 14 --out out/p112
+  python3 simulator/generate.py --rows 8 --cols 14 --seed 1 --out out/p112
 
   作る 1  切れ目を入れる      格子の交点を少しずらす … cut
   作る 2  凸を付ける          辺ごとに、出っ張りかへこみを付ける … tab、edge
   作る 3  バラして机に並べる  1 枚ずつ回して、重ならない場所に置く … main
 
-出力は、バラした画像（scene.png）、完成図（picture.png）、正解（truth.json）。
-解く側に渡すのは scene.png と picture.png。truth.json は採点にだけ使う。
+出力は、バラした画像（scene.png）、切る前の絵（picture.png）、正解（truth.json）。
+解く側に渡すのは scene.png だけ。truth.json は採点にだけ使う。
 """
 import argparse
 import json
@@ -18,6 +18,7 @@ import numpy as np
 
 CELL = 240      # 1 ピースの大きさ（画素）
 SPREAD = 2.0    # 机の広さ（ピースを敷き詰めた広さの何倍か）
+VARY = 0.5      # 形のばらつき（1 で辺ごとにはっきり違う、0 ですべての凸が同じ形、格子もずらさない）。--vary で変える
 
 
 def smooth(P, n=10):
@@ -29,9 +30,6 @@ def smooth(P, n=10):
         p0, p1, p2, p3 = P[i - 1:i + 3]
         out.append(0.5 * (2 * p1 + (p2 - p0) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t**2 + (3 * p1 - p0 - 3 * p2 + p3) * t**3))
     return np.vstack(out + [P[-2:-1]])
-
-
-VARY = 0.5      # 形のばらつき（1 で元のまま、0 ですべての凸が同じ形、格子もずらさない）。--vary で変える
 
 
 def uni(rng, lo, hi, size=None):
@@ -78,7 +76,7 @@ def main():
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--image", help="絵柄にする画像（省略すると、白いパズル）")
     ap.add_argument("--cell", type=int, default=CELL, help="1 ピースの大きさ（画素）。大きいほど、形を細かく測れる")
-    ap.add_argument("--vary", type=float, default=0.5, help="形のばらつき（1 で元のまま、0 ですべての凸が同じ形）")
+    ap.add_argument("--vary", type=float, default=0.5, help="形のばらつき（1 で辺ごとにはっきり違う、0 ですべての凸が同じ形）")
     ap.add_argument("--desk", default="170,100,40", help="机の色（B,G,R）。ピースと区別しやすい色にする")
     ap.add_argument("--out", required=True)
     args = ap.parse_args()
@@ -134,7 +132,7 @@ def main():
             if not (near * (alpha[py:py + D, px:px + D] > 0.02)).any():
                 break
         else:
-            raise SystemExit("置く場所が見つかりません。--spread を大きくしてください")
+            raise SystemExit("置く場所が見つかりません。SPREAD を大きくしてください")
         roi = np.s_[py:py + D, px:px + D]
         color[roi] = color[roi] * (1 - a[..., None]) + rgb * a[..., None]
         alpha[roi] = np.maximum(alpha[roi], a)

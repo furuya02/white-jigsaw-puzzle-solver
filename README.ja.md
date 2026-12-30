@@ -15,21 +15,24 @@
 | solver/extract.py | 準備（机とピースを分ける、輪郭を細かく取る、角と辺を調べる） |
 | solver/edges.py | 辺どうしの形が合うかの点数 |
 | solver/white.py | 解く、正解と照らした調査 |
+| solver/llm.py | 解いた記録を Claude（Amazon Bedrock）に渡して、実況を書いてもらう |
 | scripts/measure.py | 条件を変えて、まとめて測る |
 
 ## 必要なもの
 
 - Python 3.10 以上（動作を確認したのは 3.10.13、macOS、Apple M2）
 - numpy（確認したのは 2.2.6）、opencv-python（確認したのは 4.10.0）
+- anthropic（Amazon Bedrock 用。確認したのは 2.25.0）
+- Amazon Bedrock で Claude Opus 4.8 を呼べる AWS の認証情報（画面では、解き終わるたびに実況を 1 回頼みます。呼び出しごとに利用費がかかります）
 
-AWS などの外部のサービスは使いません。
+ピースを置く処理は、LLM を呼ばずに手元の計算だけで行います。コマンドラインでは、`--llm` を付けなければ AWS は不要です。
 
 ## 手順
 
 ```bash
 git clone https://github.com/furuya02/white-jigsaw-puzzle-solver.git
 cd white-jigsaw-puzzle-solver
-pip install numpy opencv-python
+pip install numpy opencv-python "anthropic[bedrock]"
 python3 simulator/app.py
 ```
 
@@ -90,6 +93,7 @@ python3 solver/white.py out/p112/scene.png out/p112/answer.json --truth out/p112
 | white.py --max-tries | 試す回数の上限 | 200000 |
 | white.py --beam | 戻らずに、隣どうしの形の点数の合計が小さい並べ方を、この数だけ残しながら進む | 0（使わない） |
 | white.py --truth | 正解。採点と調査の結果を表示する | なし |
+| white.py --llm | 解いた記録を Claude（Amazon Bedrock）に渡して、実況を書いてもらう。モデルは環境変数 JIGSAW_LLM_MODEL、リージョンは AWS_REGION で変えられる | 付けない（画面では、いつも付ける） |
 
 ### まとめて測る
 

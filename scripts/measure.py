@@ -33,7 +33,7 @@ ap.add_argument("--varies", type=float, nargs="+", default=[1.0, 0.5, 0.25, 0.1]
 ap.add_argument("--seeds", type=int, nargs="+", default=[1, 2, 3, 4, 5])
 ap.add_argument("--beams", type=int, nargs="+", default=[10, 100, 1000, 10000])
 ap.add_argument("--fine", action=argparse.BooleanOptionalAction, default=True, help="輪郭を 1 画素より細かく取る（--no-fine で、1 画素きざみ）")
-ap.add_argument("--order", default="frame", choices=("row", "shell", "frame"), help="マスを埋める順番")
+ap.add_argument("--order", default="frame", choices=("frame", "row"), help="マスを埋める順番")
 ap.add_argument("--fit-ok", type=float, default=6.0)
 ap.add_argument("--max-tries", type=int, default=200000)
 args = ap.parse_args()
