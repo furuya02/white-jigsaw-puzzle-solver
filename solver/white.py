@@ -13,6 +13,7 @@
     --beam 1000     戻らずに、隣どうしの形の点数の合計が小さい並べ方を、決めた数だけ残しながら進む（しきい値は使わない）
 
 --truth を付けると、採点し、正解と照らして調べた結果（正しい相手が 1 位になる割合など）を表示する。
+--llm を付けると、解いた記録を Claude（Amazon Bedrock）に渡して、実況を書いてもらう（llm.py。AWS の認証情報が必要）。
 """
 import argparse
 import json
@@ -41,7 +42,7 @@ def grid_size(types):
     return rows, n // max(rows, 1)
 
 
-def search(fit, types, rows, cols, fit_ok, max_tries, kind="row"):
+def search(fit, types, rows, cols, fit_ok, max_tries, kind):
     """決めた順番で置き、置けなくなったら 1 枚戻る。戻り値は（盤面、手順、試した回数、いちばん進んだ枚数）"""
     n = len(types)
     order = cell_order(rows, cols, kind)
@@ -90,18 +91,17 @@ def search(fit, types, rows, cols, fit_ok, max_tries, kind="row"):
 
 
 def cell_order(rows, cols, kind):
-    """マスを埋める順番。row は左上から右へ 1 段ずつ。shell は左上の角から、正方形を 1 回りずつ広げていく。
-    frame は人のやり方に寄せた順番で、四隅 → 外周（四隅に近い順）→ 内側へ 1 周ずつ"""
+    """マスを埋める順番。frame は人のやり方に寄せた順番で、四隅 → 外周（四隅に近い順）→ 内側へ 1 周ずつ。row は左上から 1 行ずつ"""
     cells = [(r, c) for r in range(rows) for c in range(cols)]
     if kind == "frame":
         def key(q):
             d = [abs(q[0] - a) + abs(q[1] - b) for a, b in ((0, 0), (0, cols - 1), (rows - 1, cols - 1), (rows - 1, 0))]
             return min(q[0], q[1], rows - 1 - q[0], cols - 1 - q[1]), min(d), d.index(min(d))
         return sorted(cells, key=key)
-    return cells if kind == "row" else sorted(cells, key=lambda q: (max(q), q[1] < q[0], q))
+    return cells
 
 
-def beam(fit, types, rows, cols, width, kind="row"):
+def beam(fit, types, rows, cols, width, kind):
     """1 通りに決めずに、点数の合計が小さい並べ方を width 通り残しながら、1 マスずつ進む。
     戻り値は（点数の合計がいちばん小さい盤面、マスごとに「その時点で 1 位だった並べ方」の記録）"""
     n = len(types)
@@ -178,6 +178,25 @@ def history_steps(order, history):
     return steps
 
 
+def stage(cell, rows, cols, kind):
+    """マスが、解く流れのどの段階に当たるか（実況に渡す記録の区切り）"""
+    r, c = cell
+    ring = min(r, c, rows - 1 - r, cols - 1 - c)
+    if kind != "frame":
+        return f"{r + 1} 行目"
+    return f"内側 {ring} 周目" if ring else "四隅" if r in (0, rows - 1) and c in (0, cols - 1) else "外周"
+
+
+def make_record(steps, rows, cols, kind):
+    """実況に渡す記録。段階ごとの、マスの数、置いた回数、外した回数"""
+    stages = {}
+    for cell in cell_order(rows, cols, kind):
+        stages.setdefault(stage(cell, rows, cols, kind), dict(マスの数=0, 置いた回数=0, 外した回数=0))["マスの数"] += 1
+    for op, cell, p, k in steps:
+        stages[stage(cell, rows, cols, kind)]["置いた回数" if op == "place" else "外した回数"] += 1
+    return [dict(段階=name, **v) for name, v in stages.items()]
+
+
 def diagnose(pieces, fit, types, truth, fit_ok):
     """正解と照らして、正しい組なのに置けない場所を調べる"""
     rows, cols = truth["rows"], truth["cols"]
@@ -223,8 +242,9 @@ def main():
     ap.add_argument("--fine", action=argparse.BooleanOptionalAction, default=True, help="輪郭を 1 画素より細かく取る（--no-fine で、1 画素きざみ）")
     ap.add_argument("--fit-ok", type=float, default=6.0, help="隣との形の点数がこれ以下なら、置けると見なす")
     ap.add_argument("--max-tries", type=int, default=200000)
-    ap.add_argument("--order", default="frame", choices=("row", "shell", "frame"), help="マスを埋める順番")
+    ap.add_argument("--order", default="frame", choices=("frame", "row"), help="マスを埋める順番")
     ap.add_argument("--beam", type=int, default=0, help="1 以上なら、点数の合計が小さい並べ方をこの数だけ残しながら進む方法で解く")
+    ap.add_argument("--llm", action="store_true", help="解いた記録を Claude（Amazon Bedrock）に渡して、実況を書いてもらう")
     args = ap.parse_args()
     cache = args.scene + (".pieces.fine.pkl" if args.fine else ".pieces.pkl")  # ピースを取り出した結果。同じ画像では使い回す
     if not os.path.exists(cache):
@@ -260,6 +280,13 @@ def main():
         ans["correct"] = correct_pieces(truth, ans["pieces"], rows, cols)
         out["correct"] = len(ans["correct"])
         out.update(diagnose(pieces, fit, types, truth, args.fit_ok))
+    if args.llm:  # 実況（Amazon Bedrock を呼ぶ。解く時間には含めない）
+        import llm
+        record = dict(ピース数=len(pieces), 縦=rows, 横=cols, 置いたピース=len(board), 置いた回数=tries, 外した回数=out["returned"],
+                      正解したピース=out.get("correct"), 段階ごと=make_record(steps, rows, cols, args.order))
+        t = time.time()
+        text, tin, tout = llm.commentary(record)
+        ans["llm"] = dict(commentary=text, record=record, seconds=round(time.time() - t, 1), input_tokens=tin, output_tokens=tout)
     json.dump(ans, open(args.answer, "w"))
     print(json.dumps(out, ensure_ascii=False))
 

@@ -1,7 +1,7 @@
 """準備: バラした画像から、ピースを 1 枚ずつ取り出して、形を数字にする。
 
   準備 1  机とピースを分ける … segment、find_pieces
-  準備 2  輪郭を細かく取る   … refine（fine=True のときだけ）
+  準備 2  輪郭を細かく取る   … refine（fine=False のときは行わない）
   準備 3  角と辺を調べる     … find_corners、measure
 """
 import itertools
@@ -185,8 +185,8 @@ def measure(contour, fit):
     return dict(x=float(contour[:, 0].mean()), y=float(contour[:, 1].mean()), corners=corners, edges=edges, contour=contour)
 
 
-def extract(img, fine=False):
-    """バラした画像 → ピースのリストと、マスク。fine=True で、輪郭を 1 画素より細かく取る"""
+def extract(img, fine=True):
+    """バラした画像 → ピースのリストと、マスク。fine=False にすると、輪郭を 1 画素きざみのままにする"""
     mask = segment(img)
     contours = find_pieces(mask)
     if fine:

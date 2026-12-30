@@ -15,21 +15,24 @@ This project makes an all-white jigsaw puzzle with no picture and solves it by a
 | solver/extract.py | Preparation (separate pieces from the desk, take fine contours, find corners and edges) |
 | solver/edges.py | Score of how well the shapes of two edges fit |
 | solver/white.py | Solve, and diagnosis against the truth |
+| solver/llm.py | Pass the solving record to Claude (Amazon Bedrock) and get a commentary |
 | scripts/measure.py | Measure many conditions in one run |
 
 ## Requirements
 
 - Python 3.10 or later (tested with 3.10.13, macOS, Apple M2)
 - numpy (tested with 2.2.6), opencv-python (tested with 4.10.0)
+- anthropic (for Amazon Bedrock; tested with 2.25.0)
+- AWS credentials that can call Claude Opus 4.8 on Amazon Bedrock (the screen asks for one commentary each time a puzzle is solved; each call is billed)
 
-No external services such as AWS are used.
+Placing the pieces is done locally without calling an LLM. On the command line, AWS is not needed unless you add `--llm`.
 
 ## Setup
 
 ```bash
 git clone https://github.com/furuya02/white-jigsaw-puzzle-solver.git
 cd white-jigsaw-puzzle-solver
-pip install numpy opencv-python
+pip install numpy opencv-python "anthropic[bedrock]"
 python3 simulator/app.py
 ```
 
@@ -90,6 +93,7 @@ python3 solver/white.py out/p112/scene.png out/p112/answer.json --truth out/p112
 | white.py --max-tries | Limit of trials | 200000 |
 | white.py --beam | Without going back, move forward while keeping this many arrangements whose total shape score between neighbors is small | 0 (off) |
 | white.py --truth | Truth. Prints the score and the diagnosis | none |
+| white.py --llm | Pass the solving record to Claude (Amazon Bedrock) and get a commentary. The model can be changed with the environment variable JIGSAW_LLM_MODEL, the region with AWS_REGION | off (the screen always adds it) |
 
 ### Measuring many conditions
 
